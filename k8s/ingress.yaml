@@ -1,22 +1,41 @@
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: techsolutions-ingress
+  name: gobind-ingress
   namespace: default
   annotations:
     kubernetes.io/ingress.class: "nginx"
-    nginx.ingress.kubernetes.io/rewrite-target: /$1
-    nginx.ingress.kubernetes.io/use-regex: "true"
     nginx.ingress.kubernetes.io/ssl-redirect: "false"
 spec:
   ingressClassName: nginx
   rules:
   - http:
       paths:
-      - path: /(.*)
+      - path: /about
         pathType: Prefix
         backend:
           service:
-            name: techsolutions-service
+            name: gobind-about-service
+            port:
+              number: 80
+      - path: /services
+        pathType: Prefix
+        backend:
+          service:
+            name: gobind-services-service
+            port:
+              number: 80
+      - path: /contact
+        pathType: Prefix
+        backend:
+          service:
+            name: gobind-contact-service
+            port:
+              number: 80
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: gobind-home-service
             port:
               number: 80

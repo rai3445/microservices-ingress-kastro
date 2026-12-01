@@ -20,7 +20,7 @@ variable "aws_region" {
 
 variable "image_uri" {
   type        = string
-  default     = "kastrov/techsolutions-app:latest"
+  default     = "940348258782.dkr.ecr.us-east-1.amazonaws.com/gobind-app:latest"
   description = "Docker image to deploy"
 }
 
@@ -38,7 +38,7 @@ data "aws_subnets" "default" {
 
 # 2. Security Groups
 resource "aws_security_group" "alb_sg" {
-  name        = "techsolutions-alb-sg"
+  name        = "gobind-alb-sg"
   description = "Allow inbound HTTP traffic to ALB"
   vpc_id      = data.aws_vpc.default.id
 
@@ -58,12 +58,12 @@ resource "aws_security_group" "alb_sg" {
   }
 
   tags = {
-    Name = "techsolutions-alb-sg"
+    Name = "gobind-alb-sg"
   }
 }
 
 resource "aws_security_group" "ecs_sg" {
-  name        = "techsolutions-ecs-sg"
+  name        = "gobind-ecs-sg"
   description = "Allow inbound from ALB only"
   vpc_id      = data.aws_vpc.default.id
 
@@ -83,25 +83,25 @@ resource "aws_security_group" "ecs_sg" {
   }
 
   tags = {
-    Name = "techsolutions-ecs-sg"
+    Name = "gobind-ecs-sg"
   }
 }
 
 # 3. Application Load Balancer
 resource "aws_lb" "app_alb" {
-  name               = "techsolutions-alb"
+  name               = "gobind-alb"
   internal           = false
   load_balancer_type = "application"
   security_groups    = [aws_security_group.alb_sg.id]
   subnets            = data.aws_subnets.default.ids
 
   tags = {
-    Name = "techsolutions-alb"
+    Name = "gobind-alb"
   }
 }
 
 resource "aws_lb_target_group" "app_tg" {
-  name        = "techsolutions-tg"
+  name        = "gobind-tg"
   port        = 80
   protocol    = "HTTP"
   vpc_id      = data.aws_vpc.default.id
@@ -117,7 +117,7 @@ resource "aws_lb_target_group" "app_tg" {
   }
 
   tags = {
-    Name = "techsolutions-tg"
+    Name = "gobind-tg"
   }
 }
 
@@ -134,7 +134,7 @@ resource "aws_lb_listener" "http" {
 
 # 4. IAM Role for ECS Task Execution
 resource "aws_iam_role" "ecs_execution_role" {
-  name = "techsolutions-ecs-exec-role"
+  name = "gobind-ecs-exec-role"
 
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
@@ -155,11 +155,11 @@ resource "aws_iam_role_policy_attachment" "ecs_execution_policy" {
 
 # 5. ECS Cluster & Fargate Service (Serverless, Zero EC2 instances to manage)
 resource "aws_ecs_cluster" "main" {
-  name = "techsolutions-cluster"
+  name = "gobind-cluster"
 }
 
 resource "aws_ecs_task_definition" "app" {
-  family                   = "techsolutions-task"
+  family                   = "gobind-task"
   network_mode             = "awsvpc"
   requires_compatibilities = ["FARGATE"]
   cpu                      = "256"
@@ -167,7 +167,7 @@ resource "aws_ecs_task_definition" "app" {
   execution_role_arn       = aws_iam_role.ecs_execution_role.arn
 
   container_definitions = jsonencode([{
-    name      = "techsolutions"
+    name      = "gobind"
     image     = var.image_uri
     essential = true
     portMappings = [{
@@ -179,7 +179,7 @@ resource "aws_ecs_task_definition" "app" {
 }
 
 resource "aws_ecs_service" "app" {
-  name            = "techsolutions-service"
+  name            = "gobind-service"
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.app.arn
   desired_count   = 2
@@ -193,7 +193,7 @@ resource "aws_ecs_service" "app" {
 
   load_balancer {
     target_group_arn = aws_lb_target_group.app_tg.arn
-    container_name   = "techsolutions"
+    container_name   = "gobind"
     container_port   = 80
   }
 

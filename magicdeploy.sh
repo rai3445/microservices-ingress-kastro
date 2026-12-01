@@ -12,9 +12,9 @@
 AWS_ACCESS_KEY_ID="PUT_YOUR_AWS_ACCESS_KEY_ID_HERE"
 AWS_SECRET_ACCESS_KEY="PUT_YOUR_AWS_SECRET_ACCESS_KEY_HERE"
 AWS_REGION="us-east-1"
-EKS_CLUSTER_NAME="kastro-cluster"
-ECR_REPO_NAME="techsolutions-app"
-APP_NAME="techsolutions"
+EKS_CLUSTER_NAME="gobind-cluster"
+ECR_REPO_NAME="gobind-app"
+APP_NAME="gobind"
 
 # -------------------------
 set -eo pipefail

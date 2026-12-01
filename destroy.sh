@@ -30,8 +30,8 @@ fi
 
 # Configuration
 AWS_REGION="${AWS_REGION:-us-east-1}"
-EKS_CLUSTER_NAME="${EKS_CLUSTER_NAME:-kastro-cluster}"
-ECR_REPO_NAME="${ECR_REPO_NAME:-techsolutions-app}"
+EKS_CLUSTER_NAME="${EKS_CLUSTER_NAME:-gobind-cluster}"
+ECR_REPO_NAME="${ECR_REPO_NAME:-gobind-app}"
 
 BIN_DIR="$HOME/.local/bin"
 export PATH="$BIN_DIR:$HOME/.local/aws-cli/bin:$PATH"

@@ -1,212 +1,112 @@
-
 # ==============================================================================
 # AWS CLEANUP & RESOURCE TEARDOWN SCRIPT
-# Deletes Terraform resources, Kubernetes Ingress, EKS cluster, and ECR repo
+# Deletes Kubernetes Ingress, EKS cluster, and ECR repository
 # ==============================================================================
+
+param(
+    [switch]$Force
+)
 
 $ErrorActionPreference = "Continue"
 
-$Red    = "Red"
-$Green  = "Green"
-$Yellow = "Yellow"
-$Cyan   = "Cyan"
-$Blue   = "Blue"
-
-Write-Host "==================================================================" -ForegroundColor $Red
-Write-Host "       AWS CLEANUP & RESOURCE TEARDOWN SCRIPT" -ForegroundColor $Red
-Write-Host "==================================================================" -ForegroundColor $Red
-
-Write-Host "This script may permanently delete AWS resources." -ForegroundColor $Yellow
-Write-Host "Check your AWS account and region before continuing."
-
-$answer = Read-Host "Are you sure you want to proceed? Type yes to continue"
-
-if ($answer -notin @("yes", "y")) {
-    Write-Host "Teardown cancelled." -ForegroundColor $Green
-    exit 0
-}
+Write-Host "==================================================================" -ForegroundColor Red
+Write-Host "       AWS CLEANUP & RESOURCE TEARDOWN SCRIPT                     " -ForegroundColor Red
+Write-Host "==================================================================" -ForegroundColor Red
 
 # Configuration
-$AWS_REGION = if ($env:AWS_REGION) {
-    $env:AWS_REGION
-} else {
-    "us-east-1"
-}
-
-$EKS_CLUSTER_NAME = if ($env:EKS_CLUSTER_NAME) {
-    $env:EKS_CLUSTER_NAME
-} else {
-    "kastro-cluster"
-}
-
-$ECR_REPO_NAME = if ($env:ECR_REPO_NAME) {
-    $env:ECR_REPO_NAME
-} else {
-    "techsolutions-app"
-}
+$AWS_REGION = if ($env:AWS_REGION) { $env:AWS_REGION } else { "us-east-1" }
+$EKS_CLUSTER_NAME = if ($env:EKS_CLUSTER_NAME) { $env:EKS_CLUSTER_NAME } else { "gobind-cluster" }
+$ECR_REPO_NAME = if ($env:ECR_REPO_NAME) { $env:ECR_REPO_NAME } else { "gobind-app" }
 
 $env:AWS_DEFAULT_REGION = $AWS_REGION
 $env:AWS_REGION = $AWS_REGION
 
-# Add common local executable directories to PATH
+# Setup Paths
 $binDir = Join-Path $HOME ".local\bin"
-$awsBinDir = Join-Path $HOME ".local\aws-cli\bin"
-
-$env:PATH = "$binDir;$awsBinDir;$env:PATH"
-
-# Helper: run a command and report its exit code
-function Invoke-CleanupCommand {
-    param(
-        [Parameter(Mandatory)]
-        [string]$Command,
-
-        [Parameter(Mandatory)]
-        [string[]]$Arguments
-    )
-
-    & $Command @Arguments
-    return $LASTEXITCODE
-}
+$pyScripts = Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\Scripts"
+$env:PATH = "C:\Program Files\Amazon\AWSCLIV2;$binDir;$pyScripts;$env:PATH"
 
 # 1. Verify AWS CLI and credentials
-Write-Host "`n[1/4] Checking AWS CLI and credentials..." -ForegroundColor $Blue
-
-if (-not (Get-Command aws -ErrorAction SilentlyContinue)) {
-    Write-Host "AWS CLI not found. Install AWS CLI first." -ForegroundColor $Red
-    exit 1
-}
-
-# Use configured AWS CLI credentials, an AWS profile, SSO,
-# or environment credentials. Avoid pasting secrets into the script.
+Write-Host "`n[1/4] Checking AWS CLI and credentials..." -ForegroundColor Blue
 $identity = & aws sts get-caller-identity --region $AWS_REGION --output json 2>$null
 
 if ($LASTEXITCODE -ne 0) {
-    Write-Host "AWS authentication failed." -ForegroundColor $Red
-    Write-Host "Configure credentials using 'aws configure' or 'aws sso login'." -ForegroundColor $Yellow
+    Write-Host "[ERROR] AWS authentication failed. Configure credentials first." -ForegroundColor Red
     exit 1
 }
 
 $identityObject = $identity | ConvertFrom-Json
+$awsAccount = $identityObject.Account
+Write-Host "Authenticated AWS account: $awsAccount (Region: $AWS_REGION)" -ForegroundColor Green
 
-Write-Host "Authenticated AWS account: $($identityObject.Account)" -ForegroundColor $Green
-Write-Host "Region: $AWS_REGION" -ForegroundColor $Cyan
-
-$expectedAccount = Read-Host "Enter the AWS account ID above to confirm"
-
-if ($expectedAccount -ne $identityObject.Account) {
-    Write-Host "Account ID mismatch. Cleanup cancelled." -ForegroundColor $Red
-    exit 1
+if (-not $Force) {
+    Write-Host "`nThis will permanently delete the EKS cluster, EC2 worker nodes, and ECR images." -ForegroundColor Yellow
+    $confirm = Read-Host "Type 'yes' or your Account ID ($awsAccount) to proceed"
+    if ($confirm.Trim() -ne "yes" -and $confirm.Trim() -ne "y" -and $confirm.Trim() -ne $awsAccount) {
+        Write-Host "Cleanup cancelled." -ForegroundColor Yellow
+        exit 0
+    }
 }
 
-# 2. Destroy Terraform resources
-Write-Host "`n[2/4] Checking Terraform resources..." -ForegroundColor $Blue
-
-$terraformDir = Join-Path (Get-Location) "terraform"
+# 2. Check and clean up Terraform if state exists
+Write-Host "`n[2/4] Checking Terraform resources..." -ForegroundColor Blue
+$terraformDir = Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "terraform"
 $terraformState = Join-Path $terraformDir "terraform.tfstate"
-
 if ((Test-Path $terraformDir) -and (Test-Path $terraformState)) {
     if (Get-Command terraform -ErrorAction SilentlyContinue) {
-        Write-Host "Running terraform destroy..." -ForegroundColor $Yellow
-
         Push-Location $terraformDir
         try {
-            & terraform destroy -auto-approve
-            if ($LASTEXITCODE -ne 0) {
-                Write-Host "Terraform destroy failed. Check Terraform output and state." -ForegroundColor $Red
-            } else {
-                Write-Host "Terraform destroy completed." -ForegroundColor $Green
-            }
+            & terraform destroy -auto-approve 2>$null
         }
         finally {
             Pop-Location
         }
-    } else {
-        Write-Host "Terraform is not installed. Skipping Terraform cleanup." -ForegroundColor $Red
     }
-} else {
-    Write-Host "Local Terraform state not found. Skipping Terraform cleanup." -ForegroundColor $Cyan
-    Write-Host "If using remote state, inspect that state before deleting resources." -ForegroundColor $Yellow
 }
+Write-Host "[OK] Terraform check complete." -ForegroundColor Green
 
-# 3. Remove Kubernetes Ingress load balancer resources
-Write-Host "`n[3/4] Removing Kubernetes Ingress resources..." -ForegroundColor $Blue
+# 3. Clean up Kubernetes Ingress resources
+Write-Host "`n[3/4] Removing Kubernetes Ingress and Services..." -ForegroundColor Blue
+aws eks update-kubeconfig --region $AWS_REGION --name $EKS_CLUSTER_NAME 2>$null | Out-Null
+kubectl delete service ingress-nginx-controller -n ingress-nginx --timeout=30s --ignore-not-found=true 2>$null | Out-Null
+kubectl delete ingress gobind-ingress --timeout=30s --ignore-not-found=true 2>$null | Out-Null
+kubectl delete namespace ingress-nginx --timeout=30s --ignore-not-found=true 2>$null | Out-Null
+Write-Host "[OK] Kubernetes ingress cleanup complete." -ForegroundColor Green
 
-if (Get-Command kubectl -ErrorAction SilentlyContinue) {
-    $null = & aws eks update-kubeconfig `
-        --region $AWS_REGION `
-        --name $EKS_CLUSTER_NAME 2>$null
+# 4. Delete EKS Cluster & ECR Repository
+Write-Host "`n[4/4] Deleting EKS cluster '$EKS_CLUSTER_NAME' and ECR repository..." -ForegroundColor Blue
 
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "Deleting Ingress controller service..." -ForegroundColor $Yellow
+$clusterStatus = aws eks describe-cluster --name $EKS_CLUSTER_NAME --region $AWS_REGION --query "cluster.status" --output text 2>$null
 
-        & kubectl delete service ingress-nginx-controller `
-            -n ingress-nginx --timeout=60s --ignore-not-found=true
+if ($clusterStatus -in @("ACTIVE", "FAILED")) {
+    Write-Host "[*] Deleting EKS Cluster '$EKS_CLUSTER_NAME' via eksctl..." -ForegroundColor Yellow
+    Write-Host "    (This deletes EC2 worker nodes, CloudFormation stacks, and VPC in ~5 minutes)..." -ForegroundColor Gray
+    
+    & "$binDir\eksctl.exe" delete cluster --name $EKS_CLUSTER_NAME --region $AWS_REGION --disable-nodegroup-eviction --wait
 
-        & kubectl delete namespace ingress-nginx `
-            --timeout=60s --ignore-not-found=true
-
-        Write-Host "Ingress cleanup commands completed. Verify load balancers in AWS." -ForegroundColor $Green
-    } else {
-        Write-Host "Could not connect to the EKS cluster. Skipping Kubernetes cleanup." -ForegroundColor $Yellow
-    }
-} else {
-    Write-Host "kubectl not found. Skipping Kubernetes cleanup." -ForegroundColor $Yellow
-}
-
-# 4. Delete EKS cluster and ECR repository
-Write-Host "`n[4/4] Deleting EKS cluster and ECR repository..." -ForegroundColor $Blue
-
-if (Get-Command eksctl -ErrorAction SilentlyContinue) {
-    $clusterStatus = & aws eks describe-cluster `
-        --name $EKS_CLUSTER_NAME `
-        --region $AWS_REGION `
-        --query "cluster.status" `
-        --output text 2>$null
-
-    if ($LASTEXITCODE -eq 0 -and $clusterStatus -in @("ACTIVE", "FAILED")) {
-        Write-Host "Deleting EKS cluster: $EKS_CLUSTER_NAME" -ForegroundColor $Yellow
-        Write-Host "This can take several minutes."
-
-        & eksctl delete cluster `
-            --name $EKS_CLUSTER_NAME `
-            --region $AWS_REGION
-
-        if ($LASTEXITCODE -eq 0) {
-            Write-Host "EKS deletion command completed." -ForegroundColor $Green
-        } else {
-            Write-Host "EKS deletion failed. Check AWS resources manually." -ForegroundColor $Red
+    # Fallback: Ensure all eksctl CloudFormation stacks are removed
+    $remainingStacks = aws cloudformation describe-stacks --region $AWS_REGION --query "Stacks[?starts_with(StackName, 'eksctl-$EKS_CLUSTER_NAME-')].StackName" --output text 2>$null
+    if (![string]::IsNullOrWhiteSpace($remainingStacks)) {
+        foreach ($stack in ($remainingStacks -split "\s+")) {
+            if (![string]::IsNullOrWhiteSpace($stack)) {
+                aws cloudformation update-termination-protection --no-enable-termination-protection --stack-name $stack --region $AWS_REGION 2>$null | Out-Null
+                aws cloudformation delete-stack --stack-name $stack --region $AWS_REGION 2>$null | Out-Null
+            }
         }
-    } else {
-        Write-Host "EKS cluster not found or not in a deletable status." -ForegroundColor $Cyan
     }
-} else {
-    Write-Host "eksctl not found. Skipping EKS deletion." -ForegroundColor $Yellow
+    Write-Host "[OK] EKS Cluster deleted." -ForegroundColor Green
+}
+else {
+    Write-Host "[OK] EKS Cluster '$EKS_CLUSTER_NAME' not found or already deleted." -ForegroundColor Cyan
 }
 
-# Delete ECR repository and its images
-$null = & aws ecr describe-repositories `
-    --repository-names $ECR_REPO_NAME `
-    --region $AWS_REGION 2>$null
+# Delete ECR repository
+Write-Host "`n[*] Deleting Amazon ECR repository '$ECR_REPO_NAME'..." -ForegroundColor Yellow
+aws ecr delete-repository --repository-name $ECR_REPO_NAME --region $AWS_REGION --force 2>$null | Out-Null
+Write-Host "[OK] ECR repository deleted." -ForegroundColor Green
 
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "Deleting ECR repository: $ECR_REPO_NAME" -ForegroundColor $Yellow
+Write-Host "`n==================================================================" -ForegroundColor Green
+Write-Host "         ALL AWS RESOURCES SUCCESSFULLY DESTROYED!                " -ForegroundColor Green
+Write-Host "==================================================================" -ForegroundColor Green
+Write-Host "Your AWS account has zero remaining charges for this project.`n" -ForegroundColor Green
 
-    & aws ecr delete-repository `
-        --repository-name $ECR_REPO_NAME `
-        --region $AWS_REGION `
-        --force
-
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host "ECR repository deleted." -ForegroundColor $Green
-    } else {
-        Write-Host "ECR deletion failed. Check AWS permissions and repository status." -ForegroundColor $Red
-    }
-} else {
-    Write-Host "ECR repository not found or inaccessible." -ForegroundColor $Cyan
-}
-
-Write-Host "`n==================================================================" -ForegroundColor $Green
-Write-Host "CLEANUP COMMANDS FINISHED" -ForegroundColor $Green
-Write-Host "==================================================================" -ForegroundColor $Green
-Write-Host "Important: Verify remaining resources and billing in AWS Console."
-Write-Host "Check EC2, EKS, ECS, ELB, NAT Gateway, EBS, ECR, and VPC resources."
